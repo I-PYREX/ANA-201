@@ -415,6 +415,29 @@ main{max-width:980px;margin:0 auto;padding:48px 24px 72px;}
 .lock-error{color:var(--warning);font-size:14px;margin-top:16px;min-height:20px;visibility:hidden;}
 .lock-error.show{visibility:visible;}
 
+/* Gentle snow on the lock screen only (pure CSS animation, offline).
+   Sits behind the lock card and never intercepts touches. */
+#lock-overlay{overflow:hidden;}
+.lock-card{position:relative;z-index:1;}
+.lock-snow{
+  position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0;
+}
+.lock-snowflake{
+  position:absolute;top:-4vh;left:0;color:#ffffff;line-height:1;
+  font-size:var(--snow-size,11px);opacity:var(--snow-opacity,.6);
+  pointer-events:none;user-select:none;will-change:transform;
+  animation:lock-snow-fall var(--snow-duration,13s) linear infinite;
+  animation-delay:var(--snow-delay,0s);
+}
+@keyframes lock-snow-fall{
+  0%{transform:translate3d(0,-5vh,0) rotate(0deg);}
+  100%{transform:translate3d(var(--snow-drift,24px),110vh,0) rotate(300deg);}
+}
+@media (prefers-reduced-motion: reduce){
+  .lock-snow{display:none;}
+  .lock-snowflake{animation:none;}
+}
+
 /* --- Modals --- */
 #confirm-overlay,#checklist-overlay{
   position:fixed;inset:0;z-index:1200;background:rgba(0,0,0,0.85);
@@ -1739,6 +1762,33 @@ function initLock(){
   const submit = document.getElementById("lock-submit");
   const error = document.getElementById("lock-error");
 
+  // A little snow behind the lock card. Decorative only: pointer-events
+  // are disabled in CSS, and the whole overlay (snow included) is hidden
+  // by the existing .unlocked rule once the quiz opens.
+  function addLockSnow(){
+    try {
+      if (window.matchMedia &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const snow = document.createElement("div");
+      snow.className = "lock-snow";
+      snow.setAttribute("aria-hidden", "true");
+      const glyphs = ["\u2744", "\u2745", "\u2022", "\u00b7"];
+      for (let i = 0; i < 42; i++){
+        const flake = document.createElement("span");
+        flake.className = "lock-snowflake";
+        flake.textContent = glyphs[i % glyphs.length];
+        flake.style.left = (Math.random() * 100).toFixed(2) + "%";
+        flake.style.setProperty("--snow-size", (7 + Math.random() * 10).toFixed(1) + "px");
+        flake.style.setProperty("--snow-opacity", (0.25 + Math.random() * 0.55).toFixed(2));
+        flake.style.setProperty("--snow-duration", (9 + Math.random() * 9).toFixed(1) + "s");
+        flake.style.setProperty("--snow-delay", (-Math.random() * 18).toFixed(1) + "s");
+        flake.style.setProperty("--snow-drift", ((Math.random() * 70) - 35).toFixed(0) + "px");
+        snow.appendChild(flake);
+      }
+      overlay.insertBefore(snow, overlay.firstChild);
+    } catch(e) { /* snow is decorative; never block unlocking */ }
+  }
+
   function showError(msg){
     error.textContent = msg;
     error.classList.add("show");
@@ -1775,6 +1825,7 @@ function initLock(){
     overlay.classList.add("unlocked");
     initApp();
   } else {
+    addLockSnow();
     input.focus();
   }
 }
