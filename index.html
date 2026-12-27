@@ -84,6 +84,25 @@ main{max-width:980px;margin:0 auto;padding:48px 24px 72px;}
   text-transform:uppercase;color:var(--link);
 }
 
+.read-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.read-reset-btn{
+  border:1px solid rgba(255,69,58,.65);border-radius:9999px;background:transparent;
+  color:#ff8a80;font-family:var(--font-mono);font-size:11px;letter-spacing:1.5px;
+  text-transform:uppercase;padding:10px 16px;min-height:44px;cursor:pointer;white-space:nowrap;
+}
+.read-reset-btn:disabled{opacity:.35;cursor:default;}
+.toc-reset-row{display:flex;justify-content:flex-end;margin:-12px 0 18px;}
+.toc-resume{
+  font-family:var(--font-mono);font-size:10px;letter-spacing:1.5px;
+  text-transform:uppercase;color:var(--link);margin-top:10px;
+}
+.read-saved-note{
+  font-family:var(--font-mono);font-size:10px;letter-spacing:1.5px;
+  text-transform:uppercase;color:var(--muted);margin:-18px 0 28px;
+}
+.card.resume-target{border-color:var(--link);box-shadow:0 0 0 1px var(--link);}
+.card.restored .feedback,.card.restored .explain{transition:none;}
+
 /* --- Buttons: transparent pills, white outline, monospace --- */
 .mode-card-btn,.setup-start-btn,.results-btn.primary,.confirm-btn.confirm,
 #lock-submit,.exam-submit-btn,.results-btn.secondary,.confirm-btn.cancel,
@@ -614,6 +633,7 @@ footer{
   .options{margin-top:18px;}
   .opt,.exam-opt{font-size:14px;padding:11px 12px;min-height:44px;margin-bottom:7px;gap:10px;}
   .topic-title{font-size:20px;letter-spacing:1.5px;}
+  .read-reset-btn{font-size:10px;padding:9px 12px;letter-spacing:1px;}
   .topic-subtitle{font-size:14px;}
   .toc-card{gap:14px;padding:16px 0;}
   .toc-title{font-size:16px;}
@@ -807,7 +827,10 @@ footer{
 
   <div id="toc-view" class="app-view hidden">
     <div class="view-heading">Choose a Topic</div>
-    <div class="view-sub">Pick a topic to work through its questions at your own pace.</div>
+    <div class="view-sub">Pick a topic to work through its questions at your own pace. Your answers and place are saved on this phone.</div>
+    <div class="toc-reset-row">
+      <button id="reset-all-read-btn" class="read-reset-btn" type="button" disabled>Reset all progress</button>
+    </div>
     <div id="toc-list" class="toc-list"></div>
   </div>
 
@@ -996,6 +1019,7 @@ function showAppView(name){
   } else {
     const el = document.getElementById(name + "-view");
     if (el) el.classList.remove("hidden");
+    rememberReadView(name);
   }
   window.scrollTo(0, 0);
 }
@@ -1003,6 +1027,8 @@ function showAppView(name){
 function initApp(){
   // If an exam was in progress when the page was refreshed, restore it.
   if (restoreExamState()) return;
+  // Otherwise return to the exact Read Mode topic/question last stopped at.
+  if (restoreReadState()) return;
   showAppView("mode-select");
 }
 
@@ -1616,9 +1642,15 @@ function topicProgress(topic){
 
 // --- Table of contents ----------------------------------------------------
 function renderToc(){
+  loadReadProgress();
   tocList.innerHTML = "";
+  let totalAnswered = 0;
   TOPICS.forEach((topic, idx) => {
     const { answered, total } = topicProgress(topic);
+    totalAnswered += answered;
+    const resume = readResumeForTopic(idx);
+    const resumeHtml = (resume && answered)
+      ? `<div class="toc-resume">Resume at Q${resume.question}</div>` : "";
     const done = total > 0 && answered === total;
     const pct = total ? Math.round((answered / total) * 100) : 0;
     const card = document.createElement("button");
@@ -1633,29 +1665,39 @@ function renderToc(){
           <div class="toc-bar"><div class="toc-bar-fill" style="width:${pct}%"></div></div>
           <div class="toc-count">${answered}/${total} answered</div>
         </div>
+        ${resumeHtml}
       </div>
       <div class="toc-chevron">&#8250;</div>
     `;
     card.addEventListener("click", () => { location.hash = "topic-" + idx; });
     tocList.appendChild(card);
   });
+  const resetAllBtn = document.getElementById("reset-all-read-btn");
+  if (resetAllBtn) resetAllBtn.disabled = totalAnswered === 0;
 }
 
 // --- Single-topic view ------------------------------------------------------
 function renderTopic(idx){
+  loadReadProgress();
   const topic = TOPICS[idx];
   if (!topic) { location.hash = ""; return; }
   const { answered, total } = topicProgress(topic);
+  const resume = readResumeForTopic(idx);
+  const savedNote = (resume && answered)
+    ? `Progress saved on this phone &nbsp;&bull;&nbsp; resumed at Q${resume.question}`
+    : "Your answers and place save automatically on this phone";
 
   topicView.innerHTML = `
-    <div class="back-row">
+    <div class="back-row read-actions">
       <button type="button" class="back-btn" id="back-btn">&#8592; All topics</button>
+      <button type="button" class="read-reset-btn" id="reset-topic-btn">&#8635; Start again</button>
     </div>
     <div class="topic-header">
       <div class="topic-title">${escapeHtml(topic.title)}</div>
       ${topic.subtitle ? `<div class="topic-subtitle">${escapeHtml(topic.subtitle)}</div>` : ""}
     </div>
     <div class="topic-meta" id="topic-meta">${total} questions &nbsp;&bull;&nbsp; ${answered}/${total} answered</div>
+    <div class="read-saved-note">${savedNote}</div>
     <div class="search-wrap">
       <span class="search-icon">&#128269;</span>
       <input id="search" type="text" placeholder="Search within this topic…" autocomplete="off">
@@ -1670,9 +1712,20 @@ function renderTopic(idx){
   const meta = document.getElementById("topic-meta");
   const searchInput = document.getElementById("search");
   const noResults = document.getElementById("no-results");
+  const resetTopicBtn = document.getElementById("reset-topic-btn");
+  resetTopicBtn.disabled = answered === 0;
+  resetTopicBtn.addEventListener("click", () => {
+    if (!topicProgress(topic).answered) return;
+    showConfirm(
+      "Remove your answers in this topic and start it again from Q1?",
+      "Start again",
+      () => resetReadTopic(idx)
+    );
+  });
 
   function refreshMeta(){
     const p = topicProgress(topic);
+    resetTopicBtn.disabled = p.answered === 0;
     meta.textContent = `${p.total} questions \u2022 ${p.answered}/${p.total} answered`;
   }
 
@@ -1686,7 +1739,8 @@ function renderTopic(idx){
     }
     const q = item;
     const card = document.createElement("div");
-    card.className = "card" + (q.picked !== null ? " answered" : "");
+    card.className = "card" + (q.picked !== null ? " answered restored" : "");
+    card.dataset.qnum = q.n;
     card.dataset.search = (q.text + " " + q.options.map(o=>o.text).join(" ")).toLowerCase();
     const optsHtml = q.options.map(o =>
       `<div class="opt" data-letter="${o.letter}"><span class="letter">${o.letter}.</span><span>${formatText(o.text)}</span></div>`
@@ -1733,6 +1787,7 @@ function renderTopic(idx){
         q.picked = optEl.dataset.letter;
         paintAnswered();
         playAnswerSound(q.picked === q.answer);
+        recordReadAnswer(idx, q);
         refreshMeta();
       });
     });
@@ -1764,43 +1819,275 @@ function renderTopic(idx){
   searchInput.addEventListener("input", applyFilter);
 }
 
-// --- View switching / routing ----------------------------------------------
-function readStateKey(){ return "readState:" + QUIZ_ID; }
-function saveReadTopic(idx){
-  try { localStorage.setItem(readStateKey(), String(idx)); } catch(e) {}
+// --- Read Mode progress: answers + place, saved on this device -------------
+// Answers are stored by option TEXT (plus whether the pick was correct),
+// never by letter, because options reshuffle on every page load. Progress
+// is keyed by the logged-in person's hash when there is one, so people
+// sharing a phone do not overwrite each other; it never leaves the device.
+let readProgress = {answers:{}, positions:{}, position:null, topicTitles:{}};
+let readProgressLoadedFor = null;
+let currentReadTopic = null;
+let readScrollTimer = null;
+let readTrackingReadyAt = 0;
+
+function emptyReadProgress(){
+  return {answers:{}, positions:{}, position:null, topicTitles:{}};
 }
-function getSavedReadTopic(){
+function readQuestionHash(text){
+  let h = 5381;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+function readUserKey(){
+  try { return sessionStorage.getItem("quizUser:" + QUIZ_ID) || ""; } catch(e) { return ""; }
+}
+function readProgressKey(){
+  const user = readUserKey();
+  return "readProgress:" + QUIZ_ID + (user ? ":" + user : "");
+}
+function saveReadProgress(){
+  try { localStorage.setItem(readProgressKey(), JSON.stringify(readProgress)); } catch(e) {}
+}
+function applyReadAnswers(){
+  TOPICS.forEach((topic, topicIdx) => {
+    const savedTopic = readProgress.answers[String(topicIdx)] || {};
+    const savedTitle = readProgress.topicTitles[String(topicIdx)];
+    const titleMatches = !savedTitle || savedTitle === topic.title;
+    topic.items.forEach(item => {
+      if (item.type !== "question") return;
+      item.picked = null;
+      if (!titleMatches) return;
+      const saved = savedTopic[String(item.n)];
+      if (!saved || saved.q !== readQuestionHash(item.text)) return;
+      const matches = item.options.filter(o => o.text === saved.t);
+      const picked = matches.find(o => (o.letter === item.answer) === !!saved.c) || matches[0];
+      if (picked) item.picked = picked.letter;
+    });
+  });
+}
+function loadReadProgress(){
+  const key = readProgressKey();
+  if (readProgressLoadedFor === key) return readProgress;
+  readProgressLoadedFor = key;
+  readProgress = emptyReadProgress();
   let raw = null;
-  try { raw = localStorage.getItem(readStateKey()); } catch(e) {}
-  const idx = raw === null ? NaN : parseInt(raw, 10);
-  return (Number.isInteger(idx) && TOPICS[idx]) ? idx : null;
+  let needsSave = false;
+  try { raw = localStorage.getItem(key); } catch(e) {}
+  if (!raw && readUserKey()){
+    // Adopt progress saved before this login was identified (for example a
+    // session that was already unlocked when this feature arrived).
+    try {
+      raw = localStorage.getItem("readProgress:" + QUIZ_ID);
+      if (raw){ localStorage.removeItem("readProgress:" + QUIZ_ID); needsSave = true; }
+    } catch(e) {}
+  }
+  if (raw){
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object"){
+        readProgress.answers = parsed.answers || {};
+        readProgress.positions = parsed.positions || {};
+        readProgress.position = parsed.position || null;
+        readProgress.topicTitles = parsed.topicTitles || {};
+      }
+    } catch(e) {}
+  } else if (!readUserKey()) {
+    // Migrate the old last-topic-only marker, if present. It is not tied to
+    // a person, so never use it to place a named login.
+    try {
+      const legacy = localStorage.getItem("readState:" + QUIZ_ID);
+      const idx = legacy === null ? NaN : parseInt(legacy, 10);
+      if (Number.isInteger(idx) && TOPICS[idx]){
+        readProgress.position = {view:"topic", topic:idx, question:null, scrollY:0, title:TOPICS[idx].title};
+        needsSave = true;
+      }
+    } catch(e) {}
+  }
+  applyReadAnswers();
+  if (needsSave) saveReadProgress();
+  return readProgress;
+}
+function readResumeForTopic(idx){
+  loadReadProgress();
+  const topic = TOPICS[idx];
+  if (!topic) return null;
+  const pos = readProgress.positions[String(idx)];
+  if (pos && pos.question && (!pos.title || pos.title === topic.title)) return pos;
+  const answered = topic.items.filter(it => it.type === "question" && it.picked !== null);
+  if (!answered.length) return null;
+  return {view:"topic", topic:idx, question:answered[answered.length - 1].n, scrollY:0, title:topic.title};
+}
+function setReadPosition(pos){
+  loadReadProgress();
+  readProgress.position = pos;
+  if (pos && pos.view === "topic" && TOPICS[pos.topic]){
+    readProgress.positions[String(pos.topic)] = pos;
+    readProgress.topicTitles[String(pos.topic)] = TOPICS[pos.topic].title;
+  }
+  saveReadProgress();
+}
+function rememberReadView(name){
+  loadReadProgress();
+  if (readProgress.position && readProgress.position.view === name) return;
+  readProgress.position = {view:name};
+  saveReadProgress();
+}
+function recordReadAnswer(topicIdx, q){
+  loadReadProgress();
+  const picked = q.options.find(o => o.letter === q.picked);
+  if (!picked) return;
+  const key = String(topicIdx);
+  if (!readProgress.answers[key]) readProgress.answers[key] = {};
+  readProgress.answers[key][String(q.n)] = {
+    t: picked.text, c: q.picked === q.answer, q: readQuestionHash(q.text)
+  };
+  readProgress.topicTitles[key] = TOPICS[topicIdx].title;
+  const pos = {view:"topic", topic:topicIdx, question:q.n,
+               scrollY:window.scrollY || 0, title:TOPICS[topicIdx].title};
+  readProgress.position = pos;
+  readProgress.positions[key] = pos;
+  saveReadProgress();
+}
+function totalReadAnswered(){
+  loadReadProgress();
+  return TOPICS.reduce((sum, topic) => sum + topicProgress(topic).answered, 0);
+}
+function resetReadTopic(idx){
+  loadReadProgress();
+  delete readProgress.answers[String(idx)];
+  delete readProgress.positions[String(idx)];
+  readProgress.position = {view:"topic", topic:idx, question:null, scrollY:0, title:TOPICS[idx].title};
+  applyReadAnswers();
+  saveReadProgress();
+  currentReadTopic = idx;
+  renderTopic(idx);
+  tocView.classList.add("hidden");
+  topicView.classList.remove("hidden");
+  readTrackingReadyAt = Date.now() + 700;
+  window.scrollTo(0, 0);
+}
+function resetAllReadProgress(){
+  loadReadProgress();
+  readProgress = emptyReadProgress();
+  readProgress.position = {view:"toc"};
+  applyReadAnswers();
+  saveReadProgress();
+  try { localStorage.removeItem("readState:" + QUIZ_ID); } catch(e) {}
+  currentReadTopic = null;
+  renderToc();
+  window.scrollTo(0, 0);
+}
+const resetAllReadBtn = document.getElementById("reset-all-read-btn");
+if (resetAllReadBtn){
+  resetAllReadBtn.addEventListener("click", () => {
+    if (!totalReadAnswered()) return;
+    showConfirm(
+      "Remove all your Read Mode answers and start again from the beginning? This only clears progress saved on this phone.",
+      "Reset all",
+      resetAllReadProgress
+    );
+  });
 }
 
 function showToc(){
+  currentReadTopic = null;
   renderToc();
   tocView.classList.remove("hidden");
   topicView.classList.add("hidden");
   window.scrollTo(0, 0);
+  setReadPosition({view:"toc"});
 }
 
 function showTopic(idx){
+  currentReadTopic = idx;
   renderTopic(idx);
   tocView.classList.add("hidden");
   topicView.classList.remove("hidden");
-  window.scrollTo(0, 0);
-  saveReadTopic(idx);
+  const resume = readResumeForTopic(idx);
+  setReadPosition({view:"topic", topic:idx,
+                   question:resume ? resume.question : null,
+                   scrollY:resume ? (resume.scrollY || 0) : 0,
+                   title:TOPICS[idx].title});
+  readTrackingReadyAt = Date.now() + 700;
+  window.requestAnimationFrame(() => {
+    let target = null;
+    if (resume && resume.question){
+      target = topicView.querySelector('.card[data-qnum="' + resume.question + '"]');
+    }
+    if (target){
+      target.classList.add("resume-target");
+      target.scrollIntoView({block:"start"});
+      window.scrollBy(0, -10);
+    } else {
+      window.scrollTo(0, 0);
+    }
+    readTrackingReadyAt = Date.now() + 500;
+  });
 }
+
+function saveCurrentReadScroll(){
+  if (APP_STATE !== "read" || currentReadTopic === null) return;
+  if (topicView.classList.contains("hidden")) return;
+  const search = document.getElementById("search");
+  if (search && search.value.trim()) return;
+  const cards = topicView.querySelectorAll(".card:not(.hidden)");
+  let current = null;
+  cards.forEach(card => {
+    if (card.getBoundingClientRect().top <= 170) current = card;
+  });
+  if (!current && cards.length) current = cards[0];
+  const qnum = current ? parseInt(current.dataset.qnum, 10) : NaN;
+  setReadPosition({view:"topic", topic:currentReadTopic,
+                   question:Number.isInteger(qnum) ? qnum : null,
+                   scrollY:window.scrollY || 0,
+                   title:TOPICS[currentReadTopic].title});
+}
+window.addEventListener("scroll", () => {
+  if (Date.now() < readTrackingReadyAt) return;
+  if (APP_STATE !== "read" || currentReadTopic === null) return;
+  if (readScrollTimer) clearTimeout(readScrollTimer);
+  readScrollTimer = setTimeout(saveCurrentReadScroll, 250);
+}, {passive:true});
+window.addEventListener("pagehide", saveCurrentReadScroll);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") saveCurrentReadScroll();
+});
 
 function route(){
   if (APP_STATE !== "read") return;
   const hash = location.hash.replace(/^#/, "");
-  const m = hash.match(/^topic-(\d+)$/);
-  if (m && TOPICS[Number(m[1])]) {
-    showTopic(Number(m[1]));
-  } else {
-    showToc();
+  if (hash.startsWith("topic-")){
+    const idx = Number(hash.slice(6));
+    if (Number.isInteger(idx) && TOPICS[idx]){ showTopic(idx); return; }
   }
+  showToc();
 }
+
+function restoreReadState(){
+  loadReadProgress();
+  const pos = readProgress.position;
+  if (pos && pos.view === "topic" && TOPICS[pos.topic] &&
+      (!pos.title || pos.title === TOPICS[pos.topic].title)){
+    try { history.replaceState({appView:"topic", topic:pos.topic}, "", "#topic-" + pos.topic); } catch(e) {}
+    showAppView("read");
+    return true;
+  }
+  if (pos && pos.view === "toc"){
+    try { history.replaceState({appView:"toc"}, "", "#topics"); } catch(e) {}
+    showAppView("read");
+    return true;
+  }
+  if (!pos){
+    const hash = location.hash.replace(/^#/, "");
+    if (hash.startsWith("topic-")){
+      const idx = Number(hash.slice(6));
+      if (Number.isInteger(idx) && TOPICS[idx]){ showAppView("read"); return true; }
+    }
+  }
+  return false;
+}
+
 window.addEventListener("hashchange", route);
 window.addEventListener("popstate", () => {
   const hash = location.hash.replace(/^#/, "");
@@ -2005,7 +2292,10 @@ function initLock(){
   function unlock(hash){
     notifyLogin(PASSWORD_NAMES[hash] || "");
     overlay.classList.add("unlocked");
-    try { sessionStorage.setItem("quizUnlocked:" + QUIZ_ID, "1"); } catch(e) {}
+    try {
+      sessionStorage.setItem("quizUnlocked:" + QUIZ_ID, "1");
+      sessionStorage.setItem("quizUser:" + QUIZ_ID, hash);
+    } catch(e) {}
     if (Object.keys(PASSWORD_NAMES).length){
       showGreeting(PASSWORD_NAMES[hash] || "");
     } else {
