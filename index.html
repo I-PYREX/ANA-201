@@ -687,7 +687,7 @@ footer{
 
 <div id="greeting-overlay" role="dialog" aria-modal="true" aria-labelledby="greeting-welcome">
   <div class="greeting-inner">
-    <div class="greeting-welcome" id="greeting-welcome">Greetings &#127876;</div>
+    <div class="greeting-welcome" id="greeting-welcome">Greetings &#127878;</div>
     <div class="greeting-sub">Happy New Year 2027 &#127878;</div>
     <button id="greeting-continue" class="greeting-continue" type="button">Continue</button>
   </div>
@@ -2232,7 +2232,7 @@ function initLock(){
     const title = document.getElementById("greeting-welcome");
     const cont = document.getElementById("greeting-continue");
     if (!greet || !title || !cont){ startAppOnce(); return; }
-    title.textContent = name ? ("Greetings, RN. " + name + " 🎄") : "Greetings 🎄";
+    title.textContent = name ? ("Greetings, RN. " + name + " 🎆") : "Greetings 🎆";
     greet.classList.add("show");
     addLockSnow(greet);
     let done = false;
